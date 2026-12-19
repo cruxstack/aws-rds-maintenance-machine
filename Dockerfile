@@ -1,5 +1,5 @@
 # UI build stage
-FROM node:22-alpine AS ui-builder
+FROM node:25-alpine AS ui-builder
 
 WORKDIR /app/ui
 COPY ui/package.json ui/package-lock.json ./
@@ -32,7 +32,7 @@ ARG TARGET=demo
 RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags "-s -w" -o /app/bin/app ./cmd/${TARGET}
 
 # Runtime stage
-FROM alpine:3.20
+FROM alpine:3.24
 
 WORKDIR /app
 
