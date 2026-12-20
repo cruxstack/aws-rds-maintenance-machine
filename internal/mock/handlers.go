@@ -24,13 +24,14 @@ type (
 	}
 
 	clusterData struct {
-		ID             string
-		ARN            string
-		Engine         string
-		EngineVersion  string
-		Status         string
-		ParameterGroup string
-		Members        []clusterMemberData
+		ID              string
+		ARN             string
+		Engine          string
+		EngineVersion   string
+		Status          string
+		ParameterGroup  string
+		GlobalClusterID string
+		Members         []clusterMemberData
 	}
 
 	clustersData struct {
@@ -237,13 +238,14 @@ func (s *Server) handleDescribeDBClusters(w http.ResponseWriter, values url.Valu
 			pgName = "default.aurora-postgresql15"
 		}
 		cd := clusterData{
-			ID:             cluster.ID,
-			ARN:            clusterARN,
-			Engine:         cluster.Engine,
-			EngineVersion:  cluster.EngineVersion,
-			Status:         cluster.Status,
-			ParameterGroup: pgName,
-			Members:        make([]clusterMemberData, 0),
+			ID:              cluster.ID,
+			ARN:             clusterARN,
+			Engine:          cluster.Engine,
+			EngineVersion:   cluster.EngineVersion,
+			Status:          cluster.Status,
+			ParameterGroup:  pgName,
+			GlobalClusterID: cluster.GlobalClusterID,
+			Members:         make([]clusterMemberData, 0),
 		}
 		for _, memberID := range cluster.Members {
 			if inst, ok := s.state.GetInstance(memberID); ok {
@@ -848,6 +850,18 @@ func (s *Server) handleDeleteDBCluster(w http.ResponseWriter, values url.Values)
 	if !ok {
 		s.sendErrorResponse(w, "DBClusterNotFoundFault", fmt.Sprintf("DBCluster %s not found", clusterID), 404)
 		return
+	}
+
+	if values.Get("SkipFinalSnapshot") != "true" {
+		snapshotID := values.Get("FinalDBSnapshotIdentifier")
+		if snapshotID == "" {
+			s.sendErrorResponse(w, "InvalidParameterCombination", "FinalDBSnapshotIdentifier is required unless SkipFinalSnapshot is specified", 400)
+			return
+		}
+		if err := s.state.CreateSnapshot(clusterID, snapshotID); err != nil {
+			s.sendErrorResponse(w, "DBClusterSnapshotAlreadyExistsFault", err.Error(), 400)
+			return
+		}
 	}
 
 	if err := s.state.DeleteCluster(clusterID); err != nil {

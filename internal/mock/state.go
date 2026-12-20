@@ -55,6 +55,7 @@ type MockCluster struct {
 	StatusChangedAt           time.Time
 	ParameterGroupName        string // Cluster parameter group name (for PG correlation in mock)
 	LogicalReplicationEnabled bool   // Whether rds.logical_replication is enabled (for Blue-Green prereqs)
+	GlobalClusterID           string // Set when the cluster belongs to an Aurora global database
 }
 
 // MockInstance represents a simulated RDS instance.
@@ -910,6 +911,20 @@ func (s *State) SetInstanceStatus(instanceID, status string) error {
 
 	inst.Status = status
 	inst.StatusChangedAt = time.Now()
+	return nil
+}
+
+// SetClusterGlobalID makes a cluster a member of an Aurora global database for testing purposes.
+func (s *State) SetClusterGlobalID(clusterID, globalClusterID string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	cluster, ok := s.clusters[clusterID]
+	if !ok {
+		return fmt.Errorf("cluster not found: %s", clusterID)
+	}
+
+	cluster.GlobalClusterID = globalClusterID
 	return nil
 }
 

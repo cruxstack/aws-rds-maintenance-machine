@@ -35,12 +35,15 @@ and storage.
 
 - Autoscaled readers are left alone. `exclude_instances` skips more, and
   `skip_temp_instance` skips the temporary instance and its failovers.
-- An engine upgrade deregisters the cluster from its RDS Proxies before it
-  creates the Blue/Green deployment and registers it again after the
-  switchover. Connections through the proxy fail in between.
-- By default an engine upgrade pauses before deregistering proxy targets,
-  before the switchover and before cleanup. Cleanup deletes the old cluster
-  without a final snapshot.
+- RDS Proxies keep their targets through an engine upgrade and follow the
+  switchover. Aurora global databases are the exception: Blue/Green doesn't
+  support RDS Proxy there, so the upgrade deregisters the cluster from its
+  proxies first and registers it again after the switchover. Connections
+  through the proxy fail in between.
+- By default an engine upgrade pauses before the switchover, before cleanup
+  and, for a global database, before deregistering proxy targets. Cleanup
+  snapshots the old cluster as `<cluster>-old1-final-<operation id prefix>`,
+  then deletes it.
 - Rollback deletes the temporary instance. It doesn't undo instances that
   were already modified.
 
@@ -65,8 +68,10 @@ make build-server
 AWS_PROFILE=your-profile AWS_REGION=us-east-1 ./var/dist/server   # http://localhost:3000
 ```
 
-The UI and API have no authentication, so anyone who can reach the server can
-change your clusters. Run it on your own machine.
+Set `APP_ADMIN_TOKEN` to require a bearer token on every API request; the UI
+asks for it once per browser tab. Without it the API has no authentication and
+anyone who can reach the server can change your clusters, so run it on your own
+machine.
 
 ## Configuration
 
@@ -85,7 +90,7 @@ directory.
 | `APP_DEFAULT_POLL_INTERVAL` | Seconds between AWS status checks.                              | `30`        |
 | `APP_SLACK_TOKEN`           | Slack bot token. Setting it turns on notifications.             | unset       |
 | `APP_SLACK_CHANNEL`         | Slack channel for notifications.                                | unset       |
-| `APP_ADMIN_TOKEN`           | Bearer token for `/server/status` and `/server/config` only.    | unset       |
+| `APP_ADMIN_TOKEN`           | Bearer token for every API request. Unset leaves the API open.  | unset       |
 | `APP_TLS_ENABLED`           | Serve HTTPS with `APP_TLS_CERT_PATH` and `APP_TLS_KEY_PATH`.    | `false`     |
 | `APP_DEBUG_ENABLED`         | Debug logging.                                                  | `false`     |
 
@@ -130,6 +135,7 @@ directory.
         "rds:DescribeOrderableDBInstanceOptions",
         "rds:DescribeEvents",
         "rds:ListTagsForResource",
+        "rds:AddTagsToResource",
         "ec2:DescribeRegions"
       ],
       "Resource": "*"
@@ -141,7 +147,8 @@ directory.
 ## HTTP API
 
 Cluster routes take the cluster in an `x-cluster-id` header and the region in
-`x-region`.
+`x-region`. With `APP_ADMIN_TOKEN` set, every route needs an
+`Authorization: Bearer <token>` header.
 
 | Method   | Path                                    | Description                                                     |
 | -------- | --------------------------------------- | --------------------------------------------------------------- |
@@ -169,7 +176,8 @@ Cluster routes take the cluster in an `x-cluster-id` header and the region in
 Create an operation:
 
 ```sh
-curl -X POST localhost:3000/api/operations -d '{
+curl -X POST localhost:3000/api/operations \
+  -H "Authorization: Bearer $APP_ADMIN_TOKEN" -d '{
   "type": "instance_type_change",
   "cluster_id": "my-cluster",
   "region": "us-east-1",

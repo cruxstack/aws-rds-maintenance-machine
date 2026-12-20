@@ -118,6 +118,11 @@ export interface RegionsResponse {
   default_region: string;
 }
 
+export interface AppConfig {
+  demo_mode: boolean;
+  base_path: string;
+}
+
 // Demo mode types
 export interface MockTiming {
   BaseWaitMs: number;

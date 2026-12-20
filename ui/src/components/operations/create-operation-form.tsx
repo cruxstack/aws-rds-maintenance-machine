@@ -752,7 +752,7 @@ export const CreateOperationForm = memo(function CreateOperationForm({
                   <div className="space-y-0.5">
                     <Label htmlFor="pause-proxy-deregister">Pause before proxy deregister</Label>
                     <p className="text-xs text-muted-foreground">
-                      Pause before deregistering cluster from RDS Proxy (causes proxy downtime)
+                      Global databases only: pause before deregistering from RDS Proxy (causes proxy downtime)
                     </p>
                   </div>
                   <Switch

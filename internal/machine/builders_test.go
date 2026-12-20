@@ -19,6 +19,13 @@ import (
 // testEngineWithMockServer creates a test engine with a mock RDS server.
 func testEngineWithMockServer(t *testing.T) (*Engine, func()) {
 	t.Helper()
+	engine, _, cleanup := testEngineWithMockState(t)
+	return engine, cleanup
+}
+
+// testEngineWithMockState creates a test engine with a mock RDS server and returns its state.
+func testEngineWithMockState(t *testing.T) (*Engine, *mock.State, func()) {
+	t.Helper()
 
 	timing := mock.TimingConfig{
 		BaseWaitMs:    10,
@@ -60,7 +67,7 @@ func testEngineWithMockServer(t *testing.T) (*Engine, func()) {
 		mockState.Stop()
 	}
 
-	return engine, cleanup
+	return engine, mockState, cleanup
 }
 
 // TestBuildInstanceTypeChangeSteps_WaitStepsHaveInstanceID verifies that all wait_instance_available
@@ -548,6 +555,118 @@ func TestValidateExcludedInstances_StorageTypeChange(t *testing.T) {
 	err := engine.buildStorageTypeChangeSteps(context.Background(), op)
 	if err == nil {
 		t.Fatal("expected error for unknown excluded instance in storage type change")
+	}
+}
+
+func engineUpgradeOp(t *testing.T, clusterID string, params types.EngineUpgradeParams) *types.Operation {
+	t.Helper()
+	raw, err := json.Marshal(params)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &types.Operation{
+		ID:         "test-upgrade",
+		Type:       types.OperationTypeEngineUpgrade,
+		State:      types.StateCreated,
+		ClusterID:  clusterID,
+		Region:     "us-east-1",
+		Parameters: raw,
+		CreatedAt:  time.Now(),
+	}
+}
+
+func stepIndex(op *types.Operation, action string) int {
+	for i, step := range op.Steps {
+		if step.Action == action {
+			return i
+		}
+	}
+	return -1
+}
+
+func pausesBefore(op *types.Operation, action string) bool {
+	i := stepIndex(op, action)
+	for _, p := range op.PauseBeforeSteps {
+		if p == i {
+			return true
+		}
+	}
+	return false
+}
+
+// TestBuildEngineUpgradeSteps_KeepsProxyTargets verifies proxy targets stay registered
+// through the Blue-Green deployment, since RDS Proxy follows the switchover.
+func TestBuildEngineUpgradeSteps_KeepsProxyTargets(t *testing.T) {
+	engine, cleanup := testEngineWithMockServer(t)
+	defer cleanup()
+
+	op := engineUpgradeOp(t, "demo-proxy-cluster", types.EngineUpgradeParams{TargetEngineVersion: "16.4"})
+	if err := engine.buildEngineUpgradeSteps(context.Background(), op); err != nil {
+		t.Fatalf("buildEngineUpgradeSteps failed: %v", err)
+	}
+
+	if i := stepIndex(op, "deregister_proxy_targets"); i != -1 {
+		t.Errorf("unexpected deregister_proxy_targets step at %d", i)
+	}
+
+	validate := stepIndex(op, "validate_proxy_health")
+	create := stepIndex(op, "create_blue_green_deployment")
+	switchover := stepIndex(op, "switchover_blue_green")
+	verify := stepIndex(op, "register_proxy_targets")
+	if validate == -1 || validate > create {
+		t.Errorf("validate_proxy_health at %d, want before create_blue_green_deployment at %d", validate, create)
+	}
+	if verify == -1 || verify < switchover {
+		t.Errorf("register_proxy_targets at %d, want after switchover_blue_green at %d", verify, switchover)
+	}
+
+	if !pausesBefore(op, "switchover_blue_green") || !pausesBefore(op, "cleanup_blue_green") {
+		t.Errorf("expected default pauses before switchover and cleanup, got %v", op.PauseBeforeSteps)
+	}
+	if len(op.PauseBeforeSteps) != 2 {
+		t.Errorf("expected 2 default pauses, got %v", op.PauseBeforeSteps)
+	}
+}
+
+// TestBuildEngineUpgradeSteps_GlobalDatabaseDeregistersProxy verifies Aurora global databases,
+// which don't support RDS Proxy with Blue-Green deployments, still deregister first.
+func TestBuildEngineUpgradeSteps_GlobalDatabaseDeregistersProxy(t *testing.T) {
+	engine, state, cleanup := testEngineWithMockState(t)
+	defer cleanup()
+
+	if err := state.SetClusterGlobalID("demo-proxy-cluster", "demo-global"); err != nil {
+		t.Fatal(err)
+	}
+
+	op := engineUpgradeOp(t, "demo-proxy-cluster", types.EngineUpgradeParams{TargetEngineVersion: "16.4"})
+	if err := engine.buildEngineUpgradeSteps(context.Background(), op); err != nil {
+		t.Fatalf("buildEngineUpgradeSteps failed: %v", err)
+	}
+
+	deregister := stepIndex(op, "deregister_proxy_targets")
+	if deregister == -1 || deregister > stepIndex(op, "create_blue_green_deployment") {
+		t.Fatalf("deregister_proxy_targets at %d, want before create_blue_green_deployment", deregister)
+	}
+	if !pausesBefore(op, "deregister_proxy_targets") {
+		t.Errorf("expected default pause before deregister_proxy_targets, got %v", op.PauseBeforeSteps)
+	}
+}
+
+// TestBuildEngineUpgradeSteps_SkipProxyRetarget verifies no proxy steps or AWS calls are made.
+func TestBuildEngineUpgradeSteps_SkipProxyRetarget(t *testing.T) {
+	engine, cleanup := testEngineWithMockServer(t)
+	defer cleanup()
+
+	skip := true
+	op := engineUpgradeOp(t, "nonexistent-cluster", types.EngineUpgradeParams{TargetEngineVersion: "16.4", SkipProxyRetarget: &skip})
+	if err := engine.buildEngineUpgradeSteps(context.Background(), op); err != nil {
+		t.Fatalf("buildEngineUpgradeSteps failed: %v", err)
+	}
+
+	for _, action := range []string{"validate_proxy_health", "deregister_proxy_targets", "register_proxy_targets"} {
+		if i := stepIndex(op, action); i != -1 {
+			t.Errorf("unexpected %s step at %d", action, i)
+		}
 	}
 }
 

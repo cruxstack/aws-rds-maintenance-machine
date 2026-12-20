@@ -207,11 +207,13 @@ type EngineUpgradeParams struct {
 	// By default (nil or false), the operation will:
 	// 1. Discover RDS Proxies pointing at this cluster
 	// 2. Validate proxy health (fail if unhealthy)
-	// 3. Deregister proxies before Blue-Green deployment (required by AWS)
-	// 4. Re-register proxies after switchover
+	// 3. For an Aurora global database only, deregister proxies before the Blue-Green
+	//    deployment, which doesn't support RDS Proxy there
+	// 4. After switchover, confirm the proxies target the upgraded cluster
 	// Set to true to skip all proxy-related steps (useful if no proxies exist).
 	SkipProxyRetarget *bool `json:"skip_proxy_retarget,omitempty"`
-	// PauseBeforeProxyDeregister controls whether to auto-pause before deregistering proxy targets.
+	// PauseBeforeProxyDeregister controls whether to auto-pause before deregistering proxy targets,
+	// which only happens for Aurora global databases.
 	// Defaults to true if not specified (nil).
 	// WARNING: Deregistering proxy targets will cause applications using the proxy to fail
 	// until the upgrade completes and the cluster is re-registered.
@@ -257,6 +259,8 @@ type ClusterInfo struct {
 	EngineVersion string `json:"engine_version"`
 	// Status is the current cluster status.
 	Status string `json:"status"`
+	// GlobalClusterID is set when the cluster belongs to an Aurora global database.
+	GlobalClusterID string `json:"global_cluster_id,omitempty"`
 	// Instances contains info about each instance in the cluster.
 	Instances []InstanceInfo `json:"instances"`
 }

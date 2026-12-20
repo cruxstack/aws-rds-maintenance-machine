@@ -94,11 +94,12 @@ func (c *Client) GetClusterInfo(ctx context.Context, clusterID string) (*interna
 
 	cluster := out.DBClusters[0]
 	info := &internaltypes.ClusterInfo{
-		ClusterID:     aws.ToString(cluster.DBClusterIdentifier),
-		Engine:        aws.ToString(cluster.Engine),
-		EngineVersion: aws.ToString(cluster.EngineVersion),
-		Status:        aws.ToString(cluster.Status),
-		Instances:     make([]internaltypes.InstanceInfo, 0, len(cluster.DBClusterMembers)),
+		ClusterID:       aws.ToString(cluster.DBClusterIdentifier),
+		Engine:          aws.ToString(cluster.Engine),
+		EngineVersion:   aws.ToString(cluster.EngineVersion),
+		Status:          aws.ToString(cluster.Status),
+		GlobalClusterID: aws.ToString(cluster.GlobalClusterIdentifier),
+		Instances:       make([]internaltypes.InstanceInfo, 0, len(cluster.DBClusterMembers)),
 	}
 
 	// Build a map of member IDs to their writer status
@@ -1024,10 +1025,14 @@ func (c *Client) GetClusterARN(ctx context.Context, clusterID string) (string, e
 }
 
 // DeleteCluster deletes an RDS cluster (used for cleanup after Blue-Green switchover).
-func (c *Client) DeleteCluster(ctx context.Context, clusterID string, skipFinalSnapshot bool) error {
+// RDS takes a final snapshot named finalSnapshotID first; an empty ID skips it.
+func (c *Client) DeleteCluster(ctx context.Context, clusterID, finalSnapshotID string) error {
 	input := &rds.DeleteDBClusterInput{
 		DBClusterIdentifier: aws.String(clusterID),
-		SkipFinalSnapshot:   aws.Bool(skipFinalSnapshot),
+		SkipFinalSnapshot:   aws.Bool(finalSnapshotID == ""),
+	}
+	if finalSnapshotID != "" {
+		input.FinalDBSnapshotIdentifier = aws.String(finalSnapshotID)
 	}
 
 	_, err := c.rds.DeleteDBCluster(ctx, input)

@@ -325,3 +325,82 @@ func TestStepTimingPreservedAcrossRetries(t *testing.T) {
 	t.Logf("Step timing correctly preserved: StartedAt=%v, elapsed=%v (includes %d retry attempts)",
 		finalStartedAt, elapsed, failCount-1)
 }
+
+// TestHandleCleanupBlueGreen_TakesFinalSnapshot verifies cleanup snapshots the old cluster
+// before deleting it.
+func TestHandleCleanupBlueGreen_TakesFinalSnapshot(t *testing.T) {
+	engine, state, cleanup := testEngineWithMockState(t)
+	defer cleanup()
+
+	bg, err := state.CreateBlueGreenDeployment("test", "arn:aws:rds:us-east-1:123456789012:cluster:demo-upgrade", "16.4")
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitForBlueGreenStatus(t, state, bg.Identifier, "AVAILABLE")
+	if err := state.SwitchoverBlueGreenDeployment(bg.Identifier); err != nil {
+		t.Fatal(err)
+	}
+	waitForBlueGreenStatus(t, state, bg.Identifier, "SWITCHOVER_COMPLETED")
+
+	createResult, _ := json.Marshal(map[string]string{"deployment_identifier": bg.Identifier})
+	op := &types.Operation{
+		ID:        "1a2b3c4d-0000-0000-0000-000000000000",
+		Type:      types.OperationTypeEngineUpgrade,
+		ClusterID: "demo-upgrade",
+		Region:    "us-east-1",
+		Steps: []types.Step{
+			{Action: "create_blue_green_deployment", State: types.StepStateCompleted, Result: createResult},
+			{Action: "cleanup_blue_green", State: types.StepStateInProgress},
+		},
+	}
+
+	if err := engine.handleCleanupBlueGreen(context.Background(), op, &op.Steps[1]); err != nil {
+		t.Fatalf("handleCleanupBlueGreen failed: %v", err)
+	}
+
+	wantID := "demo-upgrade-old1-final-1a2b3c4d"
+	snapshot, ok := state.GetSnapshot(wantID)
+	if !ok {
+		t.Fatalf("final snapshot %s not created", wantID)
+	}
+	if snapshot.ClusterID != "demo-upgrade-old1" {
+		t.Errorf("final snapshot cluster = %s, want demo-upgrade-old1", snapshot.ClusterID)
+	}
+
+	var result struct {
+		FinalSnapshot string `json:"final_snapshot"`
+	}
+	if err := json.Unmarshal(op.Steps[1].Result, &result); err != nil {
+		t.Fatal(err)
+	}
+	if result.FinalSnapshot != wantID {
+		t.Errorf("step result final_snapshot = %q, want %q", result.FinalSnapshot, wantID)
+	}
+}
+
+func waitForBlueGreenStatus(t *testing.T, state *mock.State, id, status string) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		if bg, ok := state.GetBlueGreenDeployment(id); ok && bg.Status == status {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatalf("blue-green deployment %s did not reach %s", id, status)
+}
+
+func TestFinalSnapshotIdentifier(t *testing.T) {
+	tests := []struct {
+		clusterID, operationID, want string
+	}{
+		{"mycluster-old1", "1A2B3C4D-5e6f-7a8b-9c0d-1e2f3a4b5c6d", "mycluster-old1-final-1a2b3c4d"},
+		{"mycluster-old1", "op-1", "mycluster-old1-final-op1"},
+		{"mycluster-old1", "", "mycluster-old1-final"},
+	}
+	for _, tt := range tests {
+		if got := finalSnapshotIdentifier(tt.clusterID, tt.operationID); got != tt.want {
+			t.Errorf("finalSnapshotIdentifier(%q, %q) = %q, want %q", tt.clusterID, tt.operationID, got, tt.want)
+		}
+	}
+}

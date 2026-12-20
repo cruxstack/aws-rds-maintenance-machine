@@ -36,6 +36,10 @@ func New(ctx context.Context, cfg *config.Config) (*App, error) {
 		Logger: logger,
 	}
 
+	if cfg.AdminToken == "" {
+		logger.Warn("APP_ADMIN_TOKEN is unset: the API is unauthenticated and anyone who can reach the server can change your clusters")
+	}
+
 	// Initialize storage
 	var store storage.Store
 	if cfg.DataDir != "" {

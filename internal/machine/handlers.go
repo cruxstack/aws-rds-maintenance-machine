@@ -1408,18 +1408,20 @@ func (e *Engine) handleCleanupBlueGreen(ctx context.Context, op *types.Operation
 	}
 
 	// Step 3: Delete old cluster (it has -old1 suffix after switchover)
+	var finalSnapshotID string
 	if oldClusterID != "" {
 		// Check if already has the suffix (in case we got it from post-switchover data)
 		oldClusterIDRenamed := oldClusterID
 		if !strings.HasSuffix(oldClusterID, "-old1") {
 			oldClusterIDRenamed = oldClusterID + "-old1"
 		}
-		e.addEvent(op.ID, "info", fmt.Sprintf("Deleting old cluster: %s", oldClusterIDRenamed), nil)
+		finalSnapshotID = finalSnapshotIdentifier(oldClusterIDRenamed, op.ID)
+		e.addEvent(op.ID, "info", fmt.Sprintf("Deleting old cluster %s with final snapshot %s", oldClusterIDRenamed, finalSnapshotID), nil)
 
 		// Wait a bit for instances to start deleting before trying to delete cluster
 		time.Sleep(2 * time.Second)
 
-		if err := rdsClient.DeleteCluster(ctx, oldClusterIDRenamed, true); err != nil {
+		if err := rdsClient.DeleteCluster(ctx, oldClusterIDRenamed, finalSnapshotID); err != nil {
 			errStr := err.Error()
 			// Treat "not found" as success - resource is already gone
 			if strings.Contains(errStr, "NotFound") || strings.Contains(errStr, "not found") {
@@ -1438,7 +1440,7 @@ func (e *Engine) handleCleanupBlueGreen(ctx context.Context, op *types.Operation
 				} else {
 					// Retry delete after disabling protection
 					time.Sleep(2 * time.Second)
-					if retryErr := rdsClient.DeleteCluster(ctx, oldClusterIDRenamed, true); retryErr != nil {
+					if retryErr := rdsClient.DeleteCluster(ctx, oldClusterIDRenamed, finalSnapshotID); retryErr != nil {
 						if !strings.Contains(retryErr.Error(), "NotFound") && !strings.Contains(retryErr.Error(), "not found") {
 							e.addEvent(op.ID, "warning", fmt.Sprintf("Failed to delete old cluster %s after disabling protection: %v", oldClusterIDRenamed, retryErr), nil)
 							failedDeletes = append(failedDeletes, oldClusterIDRenamed)
@@ -1469,11 +1471,31 @@ func (e *Engine) handleCleanupBlueGreen(ctx context.Context, op *types.Operation
 		"deleted_deployment": deploymentID,
 		"deleted_instances":  deletedInstances,
 		"old_cluster":        oldClusterID,
+		"final_snapshot":     finalSnapshotID,
 	})
 	step.Result = result
 
 	e.addEvent(op.ID, "info", "Blue-Green cleanup completed successfully", nil)
 	return nil
+}
+
+// finalSnapshotIdentifier names the snapshot taken when cleanup deletes the old cluster,
+// for example "mycluster-old1-final-1a2b3c4d". It is the same on every retry of an operation.
+func finalSnapshotIdentifier(clusterID, operationID string) string {
+	suffix := strings.Map(func(r rune) rune {
+		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') {
+			return r
+		}
+		return -1
+	}, strings.ToLower(operationID))
+	if len(suffix) > 8 {
+		suffix = suffix[:8]
+	}
+	id := clusterID + "-final"
+	if suffix != "" {
+		id += "-" + suffix
+	}
+	return id
 }
 
 // findBlueGreenDeploymentID finds the Blue-Green deployment identifier from previous steps.
@@ -1805,8 +1827,8 @@ func (e *Engine) findDiscoveredProxies(op *types.Operation) []rds.ProxyWithTarge
 }
 
 // handleDeregisterProxyTargets deregisters the cluster from all discovered proxy target groups.
-// This step runs BEFORE Blue-Green deployment creation to work around the AWS limitation
-// that Blue-Green deployments don't support clusters with RDS Proxy targets.
+// This step runs BEFORE Blue-Green deployment creation for Aurora global databases, which
+// don't support RDS Proxy with Blue-Green deployments.
 // If no proxies were found, the step succeeds immediately.
 func (e *Engine) handleDeregisterProxyTargets(ctx context.Context, op *types.Operation, step *types.Step) error {
 	rdsClient, err := e.getRDSClient(ctx, op)
@@ -1867,8 +1889,9 @@ func (e *Engine) handleDeregisterProxyTargets(ctx context.Context, op *types.Ope
 	return nil
 }
 
-// handleRegisterProxyTargets registers the cluster to all discovered proxy target groups.
-// This step runs AFTER Blue-Green switchover to restore proxy connectivity.
+// handleRegisterProxyTargets makes sure the cluster is registered with all discovered proxy
+// target groups after Blue-Green switchover, registering it where it isn't, and waits for the
+// targets to become available.
 // If no proxies were found, the step succeeds immediately.
 func (e *Engine) handleRegisterProxyTargets(ctx context.Context, op *types.Operation, step *types.Step) error {
 	rdsClient, err := e.getRDSClient(ctx, op)
