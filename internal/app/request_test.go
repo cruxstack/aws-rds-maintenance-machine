@@ -40,7 +40,6 @@ func TestHandleRequest_HTTPRouting(t *testing.T) {
 		method         string
 		path           string
 		body           []byte
-		headers        map[string]string
 		wantStatus     int
 		wantBodySubstr string
 	}{
@@ -70,23 +69,15 @@ func TestHandleRequest_HTTPRouting(t *testing.T) {
 			wantStatus: 400,
 		},
 		{
-			name:       "GET /server/status without auth returns 401",
+			name:       "GET /server/status returns 200",
 			method:     "GET",
 			path:       "/server/status",
-			wantStatus: 401,
-		},
-		{
-			name:       "GET /server/status with auth returns 200",
-			method:     "GET",
-			path:       "/server/status",
-			headers:    map[string]string{"authorization": "Bearer test-admin-token"},
 			wantStatus: 200,
 		},
 		{
-			name:       "GET /server/config with auth returns 200",
+			name:       "GET /server/config returns 200",
 			method:     "GET",
 			path:       "/server/config",
-			headers:    map[string]string{"authorization": "Bearer test-admin-token"},
 			wantStatus: 200,
 		},
 		{
@@ -122,7 +113,7 @@ func TestHandleRequest_HTTPRouting(t *testing.T) {
 				Method:  tt.method,
 				Path:    tt.path,
 				Body:    tt.body,
-				Headers: tt.headers,
+				Headers: map[string]string{"authorization": "Bearer test-admin-token"},
 			}
 
 			resp := app.HandleRequest(ctx, req)
@@ -138,6 +129,74 @@ func TestHandleRequest_HTTPRouting(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestHandleRequest_Auth(t *testing.T) {
+	ctx := context.Background()
+
+	tests := []struct {
+		name       string
+		token      string
+		method     string
+		path       string
+		auth       string
+		wantStatus int
+	}{
+		{"api without token", "test-admin-token", "GET", "/api/operations", "", 401},
+		{"api with wrong token", "test-admin-token", "GET", "/api/operations", "Bearer nope", 401},
+		{"api with wrong scheme", "test-admin-token", "GET", "/api/operations", "Basic test-admin-token", 401},
+		{"api with token", "test-admin-token", "GET", "/api/operations", "Bearer test-admin-token", 200},
+		{"api with lowercase scheme", "test-admin-token", "GET", "/api/operations", "bearer test-admin-token", 200},
+		{"api config without token", "test-admin-token", "GET", "/api/config", "", 401},
+		{"create without token", "test-admin-token", "POST", "/api/operations", "", 401},
+		{"start without token", "test-admin-token", "POST", "/api/operations/x/start", "", 401},
+		{"delete without token", "test-admin-token", "DELETE", "/api/operations/x", "", 401},
+		{"server status without token", "test-admin-token", "GET", "/server/status", "", 401},
+		{"server status with token", "test-admin-token", "GET", "/server/status", "Bearer test-admin-token", 200},
+		{"mock proxy without token", "test-admin-token", "GET", "/mock/state", "", 401},
+		{"unknown path without token", "test-admin-token", "GET", "/api/unknown", "", 401},
+		{"ui without token", "test-admin-token", "GET", "/", "", 200},
+		{"ui asset without token", "test-admin-token", "GET", "/assets/missing.js", "", 404},
+		{"favicon without token", "test-admin-token", "GET", "/favicon.svg", "", 200},
+		{"legacy static without token", "test-admin-token", "GET", "/static/main.js", "", 200},
+		{"api open when token unset", "", "GET", "/api/operations", "", 200},
+		{"server status open when token unset", "", "GET", "/server/status", "", 200},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			app := testApp(t)
+			app.Config.AdminToken = tt.token
+
+			req := Request{Method: tt.method, Path: tt.path, Headers: map[string]string{}}
+			if tt.auth != "" {
+				req.Headers["authorization"] = tt.auth
+			}
+
+			resp := app.HandleRequest(ctx, req)
+			if resp.StatusCode != tt.wantStatus {
+				t.Errorf("got status %d, want %d. Body: %s", resp.StatusCode, tt.wantStatus, string(resp.Body))
+			}
+			if resp.StatusCode == 401 && resp.Headers["WWW-Authenticate"] != "Bearer" {
+				t.Errorf("401 without WWW-Authenticate: Bearer header")
+			}
+		})
+	}
+}
+
+func TestHandleRequest_AuthWithBasePath(t *testing.T) {
+	app := testApp(t)
+	app.Config.BasePath = "/rds-maint"
+
+	resp := app.HandleRequest(context.Background(), Request{Method: "GET", Path: "/rds-maint/api/operations"})
+	if resp.StatusCode != 401 {
+		t.Errorf("got status %d, want 401", resp.StatusCode)
+	}
+
+	resp = app.HandleRequest(context.Background(), Request{Method: "GET", Path: "/rds-maint/"})
+	if resp.StatusCode != 200 {
+		t.Errorf("got status %d, want 200", resp.StatusCode)
 	}
 }
 

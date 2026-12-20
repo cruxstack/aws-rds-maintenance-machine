@@ -10,6 +10,9 @@
         <EngineVersion>{{.EngineVersion}}</EngineVersion>
         <Status>{{.Status}}</Status>
         <DBClusterParameterGroup>{{.ParameterGroup}}</DBClusterParameterGroup>
+{{- if .GlobalClusterID}}
+        <GlobalClusterIdentifier>{{.GlobalClusterID}}</GlobalClusterIdentifier>
+{{- end}}
         <DBClusterMembers>
 {{- range .Members}}
           <DBClusterMember>

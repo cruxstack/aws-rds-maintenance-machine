@@ -14,9 +14,56 @@ import type {
   MockFault,
   ClusterProxiesResponse,
   BlueGreenPrerequisites,
+  AppConfig,
 } from '@/types';
 
 const MOCK_ENDPOINT = '/mock';
+const TOKEN_KEY = 'apiToken';
+
+type TokenPrompt = () => Promise<string | null>;
+
+let tokenPrompt: TokenPrompt | null = null;
+let pendingPrompt: Promise<string | null> | null = null;
+
+// Sets how the UI asks for the API token after a 401.
+export function setTokenPrompt(prompt: TokenPrompt | null) {
+  tokenPrompt = prompt;
+}
+
+// Asks once for concurrent callers and stores the answer before they retry.
+function requestToken(): Promise<string | null> {
+  if (!pendingPrompt) {
+    const prompt = tokenPrompt ?? (async () => window.prompt('API token'));
+    pendingPrompt = prompt()
+      .then((answer) => {
+        const token = answer?.trim() || null;
+        if (token) sessionStorage.setItem(TOKEN_KEY, token);
+        return token;
+      })
+      .finally(() => {
+        pendingPrompt = null;
+      });
+  }
+  return pendingPrompt;
+}
+
+// Sends the stored API token; on a 401 asks for a new one and retries.
+async function apiFetch(input: string, init: RequestInit = {}): Promise<Response> {
+  for (;;) {
+    const token = sessionStorage.getItem(TOKEN_KEY);
+    const headers = new Headers(init.headers);
+    if (token) headers.set('Authorization', `Bearer ${token}`);
+
+    const res = await fetch(input, { ...init, headers });
+    if (res.status !== 401) return res;
+
+    // Another request may already have a new token.
+    if (sessionStorage.getItem(TOKEN_KEY) !== token) continue;
+    sessionStorage.removeItem(TOKEN_KEY);
+
+    if (!(await requestToken())) return res;
+  }
+}
 
 class ApiError extends Error {
   statusCode: number;
@@ -70,15 +117,20 @@ function normalizeEvents(events: OperationEvent[] | null): OperationEvent[] {
   return events ?? [];
 }
 
+export async function getConfig(): Promise<AppConfig> {
+  const res = await apiFetch('/api/config');
+  return handleResponse(res);
+}
+
 // Regions
 export async function getRegions(): Promise<RegionsResponse> {
-  const res = await fetch('/api/regions');
+  const res = await apiFetch('/api/regions');
   return handleResponse(res);
 }
 
 // Clusters
 export async function getClusters(region: string): Promise<ClusterSummary[]> {
-  const res = await fetch(`/api/regions/${region}/clusters`);
+  const res = await apiFetch(`/api/regions/${region}/clusters`);
   const clusters = await handleResponse<ClusterSummary[]>(res);
   return clusters ?? [];
 }
@@ -89,7 +141,7 @@ export async function getClusterInfo(
 ): Promise<ClusterInfo> {
   const headers: Record<string, string> = { 'X-Cluster-Id': clusterId };
   if (region) headers['X-Region'] = region;
-  const res = await fetch('/api/cluster', { headers });
+  const res = await apiFetch('/api/cluster', { headers });
   return handleResponse(res);
 }
 
@@ -99,7 +151,7 @@ export async function getClusterBlueGreen(
 ): Promise<BlueGreenDeployment[]> {
   const headers: Record<string, string> = { 'X-Cluster-Id': clusterId };
   if (region) headers['X-Region'] = region;
-  const res = await fetch('/api/cluster/blue-green', { headers });
+  const res = await apiFetch('/api/cluster/blue-green', { headers });
   const deployments = await handleResponse<BlueGreenDeployment[]>(res);
   return deployments ?? [];
 }
@@ -110,7 +162,7 @@ export async function getClusterUpgradeTargets(
 ): Promise<{ upgrade_targets: UpgradeTarget[] }> {
   const headers: Record<string, string> = { 'X-Cluster-Id': clusterId };
   if (region) headers['X-Region'] = region;
-  const res = await fetch('/api/cluster/upgrade-targets', { headers });
+  const res = await apiFetch('/api/cluster/upgrade-targets', { headers });
   return handleResponse(res);
 }
 
@@ -120,7 +172,7 @@ export async function getClusterInstanceTypes(
 ): Promise<{ instance_types: InstanceTypeOption[] }> {
   const headers: Record<string, string> = { 'X-Cluster-Id': clusterId };
   if (region) headers['X-Region'] = region;
-  const res = await fetch('/api/cluster/instance-types', { headers });
+  const res = await apiFetch('/api/cluster/instance-types', { headers });
   return handleResponse(res);
 }
 
@@ -130,7 +182,7 @@ export async function getClusterProxies(
 ): Promise<ClusterProxiesResponse> {
   const headers: Record<string, string> = { 'X-Cluster-Id': clusterId };
   if (region) headers['X-Region'] = region;
-  const res = await fetch('/api/cluster/proxies', { headers });
+  const res = await apiFetch('/api/cluster/proxies', { headers });
   const data = await handleResponse<ClusterProxiesResponse>(res);
   return {
     ...data,
@@ -144,25 +196,25 @@ export async function getBlueGreenPrerequisites(
 ): Promise<BlueGreenPrerequisites> {
   const headers: Record<string, string> = { 'X-Cluster-Id': clusterId };
   if (region) headers['X-Region'] = region;
-  const res = await fetch('/api/cluster/blue-green-prerequisites', { headers });
+  const res = await apiFetch('/api/cluster/blue-green-prerequisites', { headers });
   return handleResponse(res);
 }
 
 // Operations
 export async function getOperations(): Promise<Operation[]> {
-  const res = await fetch('/api/operations');
+  const res = await apiFetch('/api/operations');
   const ops = await handleResponse<Operation[]>(res);
   return (ops ?? []).map(normalizeOperation);
 }
 
 export async function getOperation(id: string): Promise<Operation> {
-  const res = await fetch(`/api/operations/${id}`);
+  const res = await apiFetch(`/api/operations/${id}`);
   const op = await handleResponse<Operation>(res);
   return normalizeOperation(op);
 }
 
 export async function getOperationEvents(id: string): Promise<OperationEvent[]> {
-  const res = await fetch(`/api/operations/${id}/events`);
+  const res = await apiFetch(`/api/operations/${id}/events`);
   const events = await handleResponse<OperationEvent[]>(res);
   return normalizeEvents(events);
 }
@@ -170,7 +222,7 @@ export async function getOperationEvents(id: string): Promise<OperationEvent[]> 
 export async function createOperation(
   req: CreateOperationRequest
 ): Promise<Operation> {
-  const res = await fetch('/api/operations', {
+  const res = await apiFetch('/api/operations', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(req),
@@ -180,7 +232,7 @@ export async function createOperation(
 }
 
 export async function deleteOperation(id: string): Promise<void> {
-  const res = await fetch(`/api/operations/${id}`, { method: 'DELETE' });
+  const res = await apiFetch(`/api/operations/${id}`, { method: 'DELETE' });
   if (!res.ok) {
     const data = await res.json().catch(() => ({}));
     throw new ApiError(res.status, data.error || res.statusText);
@@ -188,7 +240,7 @@ export async function deleteOperation(id: string): Promise<void> {
 }
 
 export async function startOperation(id: string): Promise<Operation> {
-  const res = await fetch(`/api/operations/${id}/start`, { method: 'POST' });
+  const res = await apiFetch(`/api/operations/${id}/start`, { method: 'POST' });
   const op = await handleResponse<Operation>(res);
   return normalizeOperation(op);
 }
@@ -197,7 +249,7 @@ export async function pauseOperation(
   id: string,
   reason: string
 ): Promise<Operation> {
-  const res = await fetch(`/api/operations/${id}/pause`, {
+  const res = await apiFetch(`/api/operations/${id}/pause`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ reason }),
@@ -210,7 +262,7 @@ export async function resumeOperation(
   id: string,
   req: ResumeRequest
 ): Promise<Operation> {
-  const res = await fetch(`/api/operations/${id}/resume`, {
+  const res = await apiFetch(`/api/operations/${id}/resume`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(req),
@@ -223,7 +275,7 @@ export async function updateOperationTimeout(
   id: string,
   waitTimeout: number
 ): Promise<Operation> {
-  const res = await fetch(`/api/operations/${id}`, {
+  const res = await apiFetch(`/api/operations/${id}`, {
     method: 'PATCH',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ wait_timeout: waitTimeout }),
@@ -236,7 +288,7 @@ export async function updateOperationPauseSteps(
   id: string,
   pauseBeforeSteps: number[]
 ): Promise<Operation> {
-  const res = await fetch(`/api/operations/${id}`, {
+  const res = await apiFetch(`/api/operations/${id}`, {
     method: 'PATCH',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ pause_before_steps: pauseBeforeSteps }),
@@ -246,7 +298,7 @@ export async function updateOperationPauseSteps(
 }
 
 export async function deleteAllOperations(): Promise<void> {
-  const res = await fetch('/api/operations', { method: 'DELETE' });
+  const res = await apiFetch('/api/operations', { method: 'DELETE' });
   if (!res.ok) {
     const data = await res.json().catch(() => ({}));
     throw new ApiError(res.status, data.error || res.statusText);
@@ -255,7 +307,7 @@ export async function deleteAllOperations(): Promise<void> {
 
 // Mock server endpoints (demo mode only)
 export async function getMockState(): Promise<MockState> {
-  const res = await fetch(`${MOCK_ENDPOINT}/state`);
+  const res = await apiFetch(`${MOCK_ENDPOINT}/state`);
   const state = await handleResponse<MockState>(res);
   // Normalize arrays that might be null from Go
   return {
@@ -267,7 +319,7 @@ export async function getMockState(): Promise<MockState> {
 }
 
 export async function updateMockTiming(timing: MockTiming): Promise<void> {
-  const res = await fetch(`${MOCK_ENDPOINT}/timing`, {
+  const res = await apiFetch(`${MOCK_ENDPOINT}/timing`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(timing),
@@ -279,7 +331,7 @@ export async function updateMockTiming(timing: MockTiming): Promise<void> {
 }
 
 export async function resetMockState(): Promise<void> {
-  const res = await fetch(`${MOCK_ENDPOINT}/reset`, { method: 'POST' });
+  const res = await apiFetch(`${MOCK_ENDPOINT}/reset`, { method: 'POST' });
   if (!res.ok) {
     const data = await res.json().catch(() => ({}));
     throw new ApiError(res.status, data.error || res.statusText);
@@ -289,7 +341,7 @@ export async function resetMockState(): Promise<void> {
 export async function addMockFault(
   fault: Omit<MockFault, 'id'>
 ): Promise<MockFault> {
-  const res = await fetch(`${MOCK_ENDPOINT}/faults`, {
+  const res = await apiFetch(`${MOCK_ENDPOINT}/faults`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(fault),
@@ -301,7 +353,7 @@ export async function toggleMockFault(
   id: string,
   enabled: boolean
 ): Promise<void> {
-  const res = await fetch(`${MOCK_ENDPOINT}/faults/${id}`, {
+  const res = await apiFetch(`${MOCK_ENDPOINT}/faults/${id}`, {
     method: 'PATCH',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ enabled }),
@@ -313,7 +365,7 @@ export async function toggleMockFault(
 }
 
 export async function deleteMockFault(id: string): Promise<void> {
-  const res = await fetch(`${MOCK_ENDPOINT}/faults/${id}`, { method: 'DELETE' });
+  const res = await apiFetch(`${MOCK_ENDPOINT}/faults/${id}`, { method: 'DELETE' });
   if (!res.ok) {
     const data = await res.json().catch(() => ({}));
     throw new ApiError(res.status, data.error || res.statusText);
@@ -321,7 +373,7 @@ export async function deleteMockFault(id: string): Promise<void> {
 }
 
 export async function clearMockFaults(): Promise<void> {
-  const res = await fetch(`${MOCK_ENDPOINT}/faults`, { method: 'DELETE' });
+  const res = await apiFetch(`${MOCK_ENDPOINT}/faults`, { method: 'DELETE' });
   if (!res.ok) {
     const data = await res.json().catch(() => ({}));
     throw new ApiError(res.status, data.error || res.statusText);

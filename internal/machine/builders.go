@@ -508,9 +508,9 @@ func (e *Engine) buildStorageTypeChangeSteps(ctx context.Context, op *types.Oper
 // buildEngineUpgradeSteps builds the steps for an engine version upgrade using Blue-Green deployment.
 // This operation uses AWS Blue-Green deployment for near-zero-downtime upgrades.
 //
-// NOTE: AWS Blue-Green deployments do not support clusters with RDS Proxy targets.
-// If a proxy is detected, the cluster must be deregistered from the proxy before creating
-// the Blue-Green deployment, and re-registered after switchover completes.
+// RDS Proxy targets stay registered through switchover: the proxy follows the switchover
+// to the green cluster. Aurora global databases don't support RDS Proxy with Blue-Green
+// deployments, so their proxy targets are deregistered first and registered again after.
 func (e *Engine) buildEngineUpgradeSteps(ctx context.Context, op *types.Operation) error {
 	var params types.EngineUpgradeParams
 	if err := json.Unmarshal(op.Parameters, &params); err != nil {
@@ -522,6 +522,20 @@ func (e *Engine) buildEngineUpgradeSteps(ctx context.Context, op *types.Operatio
 	}
 
 	skipProxySteps := params.SkipProxyRetarget != nil && *params.SkipProxyRetarget
+
+	deregisterProxies := false
+	if !skipProxySteps {
+		rdsClient, err := e.getRDSClient(ctx, op)
+		if err != nil {
+			return errors.Wrap(err, "get rds client")
+		}
+		info, err := rdsClient.GetClusterInfo(ctx, op.ClusterID)
+		if err != nil {
+			return errors.Wrap(err, "get cluster info")
+		}
+		deregisterProxies = info.GlobalClusterID != ""
+	}
+
 	steps := []types.Step{}
 
 	// Step 1: Get cluster info and ARN
@@ -572,7 +586,7 @@ func (e *Engine) buildEngineUpgradeSteps(ctx context.Context, op *types.Operatio
 
 	// Step 4: Validate RDS Proxy health (if not skipped)
 	// This discovers proxies pointing at the cluster and validates they are healthy.
-	// Must run BEFORE Blue-Green deployment creation because we need to deregister proxies first.
+	// The cluster must already be a proxy target when the Blue-Green deployment is created.
 	if !skipProxySteps {
 		steps = append(steps, types.Step{
 			ID:          uuid.New().String(),
@@ -584,15 +598,13 @@ func (e *Engine) buildEngineUpgradeSteps(ctx context.Context, op *types.Operatio
 		})
 	}
 
-	// Step 5: Deregister cluster from RDS Proxy targets (if not skipped)
-	// AWS Blue-Green deployments don't support clusters with RDS Proxy targets.
-	// We must deregister before creating the Blue-Green deployment.
+	// Step 5: Deregister cluster from RDS Proxy targets (global databases only)
 	// WARNING: This will cause proxy connections to fail until re-registered after switchover.
-	if !skipProxySteps {
+	if deregisterProxies {
 		steps = append(steps, types.Step{
 			ID:          uuid.New().String(),
 			Name:        "Deregister proxy targets",
-			Description: "Deregister cluster from RDS Proxy (required for Blue-Green deployment)",
+			Description: "Deregister cluster from RDS Proxy (required for Blue-Green deployment of a global database)",
 			State:       types.StepStatePending,
 			Action:      "deregister_proxy_targets",
 			MaxRetries:  2,
@@ -647,13 +659,12 @@ func (e *Engine) buildEngineUpgradeSteps(ctx context.Context, op *types.Operatio
 		MaxRetries:  1,
 	})
 
-	// Step 9: Register cluster to RDS Proxy targets (if not skipped)
-	// Re-register the new cluster to the proxy after switchover completes.
+	// Step 9: Confirm the proxies target the upgraded cluster, registering it if needed.
 	if !skipProxySteps {
 		steps = append(steps, types.Step{
 			ID:          uuid.New().String(),
-			Name:        "Register proxy targets",
-			Description: "Register upgraded cluster to RDS Proxy",
+			Name:        "Verify proxy targets",
+			Description: "Ensure RDS Proxy targets the upgraded cluster",
 			State:       types.StepStatePending,
 			Action:      "register_proxy_targets",
 			MaxRetries:  3,
@@ -685,7 +696,7 @@ func (e *Engine) buildEngineUpgradeSteps(ctx context.Context, op *types.Operatio
 	// Set auto-pause before proxy deregister step by default (unless explicitly disabled)
 	// PauseBeforeProxyDeregister defaults to true when nil
 	// WARNING: Deregistering will cause proxy connections to fail until re-registered
-	if !skipProxySteps && (params.PauseBeforeProxyDeregister == nil || *params.PauseBeforeProxyDeregister) {
+	if deregisterProxies && (params.PauseBeforeProxyDeregister == nil || *params.PauseBeforeProxyDeregister) {
 		for i, step := range op.Steps {
 			if step.Action == "deregister_proxy_targets" {
 				op.PauseBeforeSteps = append(op.PauseBeforeSteps, i)

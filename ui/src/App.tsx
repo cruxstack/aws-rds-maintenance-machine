@@ -64,8 +64,7 @@ function App() {
 
   // Load app config
   useEffect(() => {
-    fetch('/api/config')
-      .then((res) => res.json())
+    api.getConfig()
       .then((config) => {
         setIsDemoMode(config.demo_mode === true);
         setConfigLoaded(true);

@@ -20,11 +20,10 @@ present). See the main [README](../../README.md) for configuration options.
 
 ## Authentication
 
-There is no built-in authentication. The recommended way to use this tool is to
-run it locally on your machine where AWS credentials are configured.
-
-If you need to expose the server, set `APP_ADMIN_TOKEN` and use the
-`Authorization: Bearer <token>` header for protected endpoints.
+Set `APP_ADMIN_TOKEN` to require an `Authorization: Bearer <token>` header on
+every `/api/` and `/server/` request. The UI asks for the token and keeps it for
+the browser tab. Without it the API is open and the server logs a warning at
+startup, so run it locally on your machine where AWS credentials are configured.
 
 ## Other Entry Points
 

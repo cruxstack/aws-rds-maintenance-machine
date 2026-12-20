@@ -3,6 +3,8 @@ package app
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -66,6 +68,12 @@ func (a *App) handleHTTPRequest(ctx context.Context, req Request) Response {
 		path = strings.TrimPrefix(path, a.Config.BasePath)
 		if path == "" {
 			path = "/"
+		}
+	}
+
+	if !isPublicPath(path) {
+		if resp := a.checkAdminAuth(req); resp != nil {
+			return *resp
 		}
 	}
 
@@ -144,22 +152,15 @@ func (a *App) handleHTTPRequest(ctx context.Context, req Request) Response {
 
 // handleStatusRequest returns application status.
 func (a *App) handleStatusRequest(req Request) Response {
-	if resp := a.checkAdminAuth(req); resp != nil {
-		return *resp
-	}
 	return jsonResponse(200, a.GetStatus())
 }
 
 // handleConfigRequest returns redacted configuration.
 func (a *App) handleConfigRequest(req Request) Response {
-	if resp := a.checkAdminAuth(req); resp != nil {
-		return *resp
-	}
 	return jsonResponse(200, a.Config.Redacted())
 }
 
-// handlePublicConfig returns public configuration (no auth required).
-// This is used by the React UI to determine if demo mode is enabled.
+// handlePublicConfig returns the configuration the React UI needs, such as demo mode.
 func (a *App) handlePublicConfig() Response {
 	return jsonResponse(200, map[string]any{
 		"demo_mode": a.Config.DemoMode,
@@ -717,6 +718,7 @@ func (a *App) handleMockProxy(req Request) Response {
 	for k, v := range req.Headers {
 		httpReq.Header.Set(k, v)
 	}
+	httpReq.Header.Del("Authorization")
 	httpReq.Header.Set("Content-Type", "application/json")
 
 	// Make the request
@@ -770,6 +772,17 @@ func errorResponse(status int, message string) Response {
 	}
 }
 
+// isPublicPath reports whether path serves the UI shell or its static assets,
+// which load without a token.
+func isPublicPath(path string) bool {
+	return path == "/" ||
+		path == "/favicon.svg" ||
+		path == "/favicon-demo.svg" ||
+		strings.HasPrefix(path, "/assets/") ||
+		strings.HasPrefix(path, "/static/")
+}
+
+// checkAdminAuth requires the APP_ADMIN_TOKEN bearer token when one is set.
 func (a *App) checkAdminAuth(req Request) *Response {
 	if a.Config.AdminToken == "" {
 		return nil
@@ -777,19 +790,25 @@ func (a *App) checkAdminAuth(req Request) *Response {
 
 	authHeader := req.Headers["authorization"]
 	if authHeader == "" {
-		resp := errorResponse(401, "missing authorization header")
-		return &resp
+		return unauthorized("missing authorization header")
 	}
 
-	token := strings.TrimPrefix(authHeader, "Bearer ")
-	if token == authHeader {
-		token = strings.TrimPrefix(authHeader, "bearer ")
+	scheme, token, ok := strings.Cut(authHeader, " ")
+	if !ok || !strings.EqualFold(scheme, "Bearer") {
+		return unauthorized("invalid authorization header")
 	}
 
-	if token != a.Config.AdminToken {
-		resp := errorResponse(401, "invalid authorization token")
-		return &resp
+	got := sha256.Sum256([]byte(strings.TrimSpace(token)))
+	want := sha256.Sum256([]byte(a.Config.AdminToken))
+	if subtle.ConstantTimeCompare(got[:], want[:]) != 1 {
+		return unauthorized("invalid authorization token")
 	}
 
 	return nil
+}
+
+func unauthorized(message string) *Response {
+	resp := errorResponse(401, message)
+	resp.Headers["WWW-Authenticate"] = "Bearer"
+	return &resp
 }
