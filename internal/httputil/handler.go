@@ -7,7 +7,7 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/mpz/devops/tools/rds-maint-machine/internal/app"
+	"github.com/cruxstack/aws-rds-maintenance-machine/internal/app"
 )
 
 // RequestHandler handles HTTP requests by converting them to app.Request

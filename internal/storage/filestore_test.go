@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mpz/devops/tools/rds-maint-machine/internal/types"
+	"github.com/cruxstack/aws-rds-maintenance-machine/internal/types"
 )
 
 func TestFileStore_AtomicWrite(t *testing.T) {

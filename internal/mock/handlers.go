@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mpz/devops/tools/rds-maint-machine/internal/mock/templates"
+	"github.com/cruxstack/aws-rds-maintenance-machine/internal/mock/templates"
 )
 
 // Template data types

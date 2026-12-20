@@ -1,4 +1,4 @@
-module github.com/mpz/devops/tools/rds-maint-machine
+module github.com/cruxstack/aws-rds-maintenance-machine
 
 go 1.27.5
 

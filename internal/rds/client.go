@@ -11,8 +11,8 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/rds"
 	"github.com/aws/aws-sdk-go-v2/service/rds/types"
 	"github.com/cockroachdb/errors"
-	internalerrors "github.com/mpz/devops/tools/rds-maint-machine/internal/errors"
-	internaltypes "github.com/mpz/devops/tools/rds-maint-machine/internal/types"
+	internalerrors "github.com/cruxstack/aws-rds-maintenance-machine/internal/errors"
+	internaltypes "github.com/cruxstack/aws-rds-maintenance-machine/internal/types"
 )
 
 // Client wraps the AWS RDS client with convenience methods.

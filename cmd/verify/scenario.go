@@ -14,12 +14,12 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	awsrds "github.com/aws/aws-sdk-go-v2/service/rds"
 
-	"github.com/mpz/devops/tools/rds-maint-machine/internal/app"
-	"github.com/mpz/devops/tools/rds-maint-machine/internal/config"
-	"github.com/mpz/devops/tools/rds-maint-machine/internal/machine"
-	"github.com/mpz/devops/tools/rds-maint-machine/internal/notifiers"
-	"github.com/mpz/devops/tools/rds-maint-machine/internal/rds"
-	"github.com/mpz/devops/tools/rds-maint-machine/internal/types"
+	"github.com/cruxstack/aws-rds-maintenance-machine/internal/app"
+	"github.com/cruxstack/aws-rds-maintenance-machine/internal/config"
+	"github.com/cruxstack/aws-rds-maintenance-machine/internal/machine"
+	"github.com/cruxstack/aws-rds-maintenance-machine/internal/notifiers"
+	"github.com/cruxstack/aws-rds-maintenance-machine/internal/rds"
+	"github.com/cruxstack/aws-rds-maintenance-machine/internal/types"
 )
 
 // TestScenario defines a test case with input events and expected outcomes.

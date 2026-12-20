@@ -10,11 +10,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mpz/devops/tools/rds-maint-machine/internal/app/templates"
-	"github.com/mpz/devops/tools/rds-maint-machine/internal/app/ui"
-	internalerrors "github.com/mpz/devops/tools/rds-maint-machine/internal/errors"
-	"github.com/mpz/devops/tools/rds-maint-machine/internal/rds"
-	"github.com/mpz/devops/tools/rds-maint-machine/internal/types"
+	"github.com/cruxstack/aws-rds-maintenance-machine/internal/app/templates"
+	"github.com/cruxstack/aws-rds-maintenance-machine/internal/app/ui"
+	internalerrors "github.com/cruxstack/aws-rds-maintenance-machine/internal/errors"
+	"github.com/cruxstack/aws-rds-maintenance-machine/internal/rds"
+	"github.com/cruxstack/aws-rds-maintenance-machine/internal/types"
 )
 
 // Request represents an HTTP request.

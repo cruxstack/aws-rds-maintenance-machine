@@ -8,9 +8,9 @@ import (
 	"time"
 
 	"github.com/cockroachdb/errors"
-	internalerrors "github.com/mpz/devops/tools/rds-maint-machine/internal/errors"
-	"github.com/mpz/devops/tools/rds-maint-machine/internal/rds"
-	"github.com/mpz/devops/tools/rds-maint-machine/internal/types"
+	internalerrors "github.com/cruxstack/aws-rds-maintenance-machine/internal/errors"
+	"github.com/cruxstack/aws-rds-maintenance-machine/internal/rds"
+	"github.com/cruxstack/aws-rds-maintenance-machine/internal/types"
 )
 
 // handleGetClusterInfo retrieves cluster information.

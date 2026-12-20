@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mpz/devops/tools/rds-maint-machine/internal/mock/templates"
+	"github.com/cruxstack/aws-rds-maintenance-machine/internal/mock/templates"
 )
 
 // Server is the mock RDS HTTP server.

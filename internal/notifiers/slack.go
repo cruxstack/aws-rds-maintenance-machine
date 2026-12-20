@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/mpz/devops/tools/rds-maint-machine/internal/types"
+	"github.com/cruxstack/aws-rds-maintenance-machine/internal/types"
 	"github.com/slack-go/slack"
 )
 
