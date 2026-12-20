@@ -13,7 +13,7 @@ import (
 	"sync/atomic"
 
 	"github.com/cockroachdb/errors"
-	"github.com/mpz/devops/tools/rds-maint-machine/internal/types"
+	"github.com/cruxstack/aws-rds-maintenance-machine/internal/types"
 )
 
 // FileStore implements Store using the filesystem.

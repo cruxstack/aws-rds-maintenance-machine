@@ -5,10 +5,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mpz/devops/tools/rds-maint-machine/internal/config"
-	"github.com/mpz/devops/tools/rds-maint-machine/internal/machine"
-	"github.com/mpz/devops/tools/rds-maint-machine/internal/notifiers"
-	"github.com/mpz/devops/tools/rds-maint-machine/internal/storage"
+	"github.com/cruxstack/aws-rds-maintenance-machine/internal/config"
+	"github.com/cruxstack/aws-rds-maintenance-machine/internal/machine"
+	"github.com/cruxstack/aws-rds-maintenance-machine/internal/notifiers"
+	"github.com/cruxstack/aws-rds-maintenance-machine/internal/storage"
 )
 
 // testApp creates a minimal App for testing HTTP routing.

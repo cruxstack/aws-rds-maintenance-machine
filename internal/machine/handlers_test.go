@@ -10,10 +10,10 @@ import (
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
-	"github.com/mpz/devops/tools/rds-maint-machine/internal/mock"
-	"github.com/mpz/devops/tools/rds-maint-machine/internal/rds"
-	"github.com/mpz/devops/tools/rds-maint-machine/internal/storage"
-	"github.com/mpz/devops/tools/rds-maint-machine/internal/types"
+	"github.com/cruxstack/aws-rds-maintenance-machine/internal/mock"
+	"github.com/cruxstack/aws-rds-maintenance-machine/internal/rds"
+	"github.com/cruxstack/aws-rds-maintenance-machine/internal/storage"
+	"github.com/cruxstack/aws-rds-maintenance-machine/internal/types"
 )
 
 // TestHandleWaitInstanceAvailable_RejectsMissingInstanceID verifies that

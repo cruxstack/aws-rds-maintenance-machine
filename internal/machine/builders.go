@@ -6,9 +6,9 @@ import (
 	"fmt"
 
 	"github.com/cockroachdb/errors"
+	internalerrors "github.com/cruxstack/aws-rds-maintenance-machine/internal/errors"
+	"github.com/cruxstack/aws-rds-maintenance-machine/internal/types"
 	"github.com/google/uuid"
-	internalerrors "github.com/mpz/devops/tools/rds-maint-machine/internal/errors"
-	"github.com/mpz/devops/tools/rds-maint-machine/internal/types"
 )
 
 // validateExcludedInstances checks that excluded instance IDs exist in the cluster

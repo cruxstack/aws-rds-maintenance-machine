@@ -1,180 +1,114 @@
-# RDS Maintenance Machine
+# aws-rds-maintenance-machine
 
-A state machine engine for low/zero-downtime Aurora RDS maintenance operations.
+A web app that runs multi-step Amazon Aurora cluster maintenance, such as
+instance class changes and engine upgrades, as step-by-step operations you can
+watch, pause and resume.
 
-![RDS Maintenance Machine Screenshot](docs/assets/screenshot-00.png)
+![RDS Maintenance Machine screenshot](docs/assets/screenshot-00.png)
 
-## What
+## Features
 
-RDS Maintenance Machine automates complex Aurora PostgreSQL/MySQL cluster
-maintenance operations that would otherwise require careful manual coordination:
+- Change instance classes with brief failovers instead of an outage
+- Upgrade Aurora PostgreSQL or MySQL engines through Blue/Green deployments
+- Apply pending parameter changes with rolling reboots
+- Carries RDS Proxy targets and custom parameter groups across upgrades
+- Shows every step's progress in a web UI
+- Pauses on errors and before risky upgrade steps for you to decide
+- Saves operations to disk and picks them up after a restart
+- Optional Slack notifications
 
-- **Instance Type Changes** - Upgrade or downgrade instance classes (zero
-  downtime via failover)
-- **Storage Type Changes** - Migrate between storage types (zero downtime)
-- **Engine Upgrades** - Major/minor version upgrades using Blue-Green
-  deployments (near-zero downtime; brief interruption during switchover for DNS
-  propagation)
-- **Instance Cycling** - Rolling reboots to apply pending parameter changes
-  (zero downtime via failover)
+## How it works
 
-## Why
+The app is one Go binary that serves a React UI and a JSON API. Each
+operation is a list of steps built from the cluster's current state. A
+background worker runs the steps in order, polls AWS while it waits for a
+change, and saves the operation after each step. A step that keeps failing
+pauses the operation. See [architecture](docs/architecture.md) for states
+and storage.
 
-Aurora cluster maintenance typically involves multiple AWS API calls with
-specific ordering, wait conditions, and failover coordination. Manual execution
-is error-prone and time-consuming. This tool:
+| Operation            | `type`                 | Steps                                                                                                                       |
+| -------------------- | ---------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| Instance type change | `instance_type_change` | Add a temporary instance of the new class, fail over to it, modify each instance, fail back, delete the temporary instance. |
+| Storage type change  | `storage_type_change`  | The same pattern, changing each instance's storage type.                                                                    |
+| Instance cycle       | `instance_cycle`       | The same pattern, rebooting each instance to apply pending parameter changes.                                               |
+| Engine upgrade       | `engine_upgrade`       | Copy custom parameter groups to the new version, create a Blue/Green deployment, switch over, delete the old cluster.       |
 
-- **Minimizes downtime** - Creates temporary instances and orchestrates
-  failovers; Blue-Green switchover requires brief client reconnection
-- **Provides visibility** - Web UI shows real-time progress and step-by-step
-  status
-- **Enables control** - Pause, resume, or abort operations at any point
-- **Handles complexity** - Manages RDS Proxy retargeting, parameter groups, and
-  Blue-Green deployments automatically
+- Autoscaled readers are left alone. `exclude_instances` skips more, and
+  `skip_temp_instance` skips the temporary instance and its failovers.
+- An engine upgrade deregisters the cluster from its RDS Proxies before it
+  creates the Blue/Green deployment and registers it again after the
+  switchover. Connections through the proxy fail in between.
+- By default an engine upgrade pauses before deregistering proxy targets,
+  before the switchover and before cleanup. Cleanup deletes the old cluster
+  without a final snapshot.
+- Rollback deletes the temporary instance. It doesn't undo instances that
+  were already modified.
 
-## Supported Operations
+## Quick start
 
-### Instance Type Change
+Try it without AWS: `make demo` runs the app against a mock RDS API at
+<http://localhost:8080>, with sample clusters.
 
-Changes the instance class for all instances in a cluster with zero downtime.
+To work on real clusters, with Docker and your `~/.aws` profiles:
 
-1. Creates a temporary instance with the new instance type
-2. Fails over to the temporary instance (brief connection blip)
-3. Modifies the original writer instance to the new type
-4. Modifies all reader instances to the new type
-5. Fails back to the original writer (brief connection blip)
-6. Deletes the temporary instance
-
-### Storage Type Change
-
-Migrates cluster storage between types (e.g., io1 to gp3) with zero downtime.
-
-1. Creates a temporary instance with the new storage type
-2. Fails over to the temporary instance (brief connection blip)
-3. Modifies the original writer instance to the new storage type
-4. Modifies all reader instances to the new storage type
-5. Fails back to the original writer (brief connection blip)
-6. Deletes the temporary instance
-
-### Engine Upgrade (Blue-Green)
-
-Upgrades the PostgreSQL/MySQL engine version using AWS Blue-Green deployment.
-
-1. Copies custom parameter groups to the new engine version
-2. Creates a Blue-Green deployment (AWS provisions a replica cluster and
-   snapshot)
-3. Waits for the green environment to be ready and in-sync
-4. Performs the switchover (requires client reconnection)
-5. Retargets any RDS Proxies to the new cluster
-6. Cleans up the old (blue) environment
-
-### Instance Cycle (Reboot)
-
-Performs rolling reboots across all instances to apply pending parameter
-changes.
-
-1. Creates a temporary instance
-2. Fails over to the temporary instance (brief connection blip)
-3. Reboots the original writer instance
-4. Reboots all reader instances sequentially
-5. Fails back to the original writer (brief connection blip)
-6. Deletes the temporary instance
-
-All operations persist state to disk and can be paused, resumed, or aborted at
-any step. The Web UI provides real-time visibility into progress.
-
-## Quick Start
-
-```bash
-# create .env and configure aws credentials
-cp .env.example .env
-
-# start server via docker at http://localhost:3010
-make server
+```sh
+cp .env.example .env   # set AWS_PROFILE and AWS_REGION
+make server            # http://localhost:3010
+make server-logs
+make server-stop
 ```
 
-Other commands:
+Or build and run the binary, which needs Go and Node.js:
 
-```bash
-make server-logs   # view logs
-make server-stop   # stop server
-```
-
-Or build and run directly:
-
-```bash
-# set aws credentials
-export AWS_REGION=us-east-1
-export AWS_PROFILE=your-profile
-
-# run server locally at http://localhost:3000
+```sh
 make build-server
-./var/dist/server
+AWS_PROFILE=your-profile AWS_REGION=us-east-1 ./var/dist/server   # http://localhost:3000
 ```
+
+The UI and API have no authentication, so anyone who can reach the server can
+change your clusters. Run it on your own machine.
 
 ## Configuration
 
-| Variable                    | Default     | Description                          |
-| --------------------------- | ----------- | ------------------------------------ |
-| `APP_PORT`                  | `3000`      | HTTP server port                     |
-| `APP_BASE_PATH`             | (empty)     | URL path prefix (e.g., `/rds-maint`) |
-| `AWS_REGION`                | `us-east-1` | Default AWS region                   |
-| `AWS_PROFILE`               | (empty)     | AWS credentials profile              |
-| `APP_DATA_DIR`              | `./data`    | Directory for persistent storage     |
-| `APP_AUTO_RESUME`           | `true`      | Resume running operations on restart |
-| `APP_DEFAULT_WAIT_TIMEOUT`  | `2700`      | Wait timeout in seconds (45 min)     |
-| `APP_DEFAULT_POLL_INTERVAL` | `30`        | Poll interval in seconds             |
-| `APP_SLACK_TOKEN`           | (empty)     | Slack bot token for notifications    |
-| `APP_SLACK_CHANNEL`         | (empty)     | Slack channel for notifications      |
-| `APP_ADMIN_TOKEN`           | (empty)     | Bearer token for admin endpoints     |
-| `APP_DEBUG_ENABLED`         | `false`     | Enable debug logging                 |
+Environment variables. The server also reads `.env` from its working
+directory.
 
-The server listens on port `3000` by default (configurable via `APP_PORT`).
+| Variable                    | Description                                                     | Default     |
+| --------------------------- | --------------------------------------------------------------- | ----------- |
+| `APP_PORT`                  | HTTP port.                                                      | `3000`      |
+| `APP_BASE_PATH`             | URL path prefix, such as `/rds-maint`.                          | unset       |
+| `AWS_REGION`                | Default AWS region.                                             | `us-east-1` |
+| `AWS_PROFILE`               | AWS credentials profile.                                        | unset       |
+| `APP_DATA_DIR`              | Directory operations are saved in.                              | `./data`    |
+| `APP_AUTO_RESUME`           | Resume running operations after a restart; `false` pauses them. | `true`      |
+| `APP_DEFAULT_WAIT_TIMEOUT`  | Seconds a step waits for AWS before it fails.                   | `2700`      |
+| `APP_DEFAULT_POLL_INTERVAL` | Seconds between AWS status checks.                              | `30`        |
+| `APP_SLACK_TOKEN`           | Slack bot token. Setting it turns on notifications.             | unset       |
+| `APP_SLACK_CHANNEL`         | Slack channel for notifications.                                | unset       |
+| `APP_ADMIN_TOKEN`           | Bearer token for `/server/status` and `/server/config` only.    | unset       |
+| `APP_TLS_ENABLED`           | Serve HTTPS with `APP_TLS_CERT_PATH` and `APP_TLS_KEY_PATH`.    | `false`     |
+| `APP_DEBUG_ENABLED`         | Debug logging.                                                  | `false`     |
 
-## AWS IAM Permissions
-
-The following IAM permissions are required:
+## IAM permissions
 
 ```json
 {
   "Version": "2012-10-17",
   "Statement": [
     {
-      "Sid": "RDSClusterOperations",
       "Effect": "Allow",
       "Action": [
         "rds:DescribeDBClusters",
         "rds:ModifyDBCluster",
         "rds:FailoverDBCluster",
-        "rds:DeleteDBCluster"
-      ],
-      "Resource": "*"
-    },
-    {
-      "Sid": "RDSInstanceOperations",
-      "Effect": "Allow",
-      "Action": [
+        "rds:DeleteDBCluster",
         "rds:DescribeDBInstances",
         "rds:CreateDBInstance",
         "rds:ModifyDBInstance",
         "rds:DeleteDBInstance",
-        "rds:RebootDBInstance"
-      ],
-      "Resource": "*"
-    },
-    {
-      "Sid": "RDSSnapshotOperations",
-      "Effect": "Allow",
-      "Action": [
+        "rds:RebootDBInstance",
         "rds:CreateDBClusterSnapshot",
-        "rds:DescribeDBClusterSnapshots"
-      ],
-      "Resource": "*"
-    },
-    {
-      "Sid": "RDSParameterGroups",
-      "Effect": "Allow",
-      "Action": [
+        "rds:DescribeDBClusterSnapshots",
         "rds:DescribeDBClusterParameterGroups",
         "rds:DescribeDBClusterParameters",
         "rds:CreateDBClusterParameterGroup",
@@ -182,47 +116,22 @@ The following IAM permissions are required:
         "rds:DescribeDBParameterGroups",
         "rds:DescribeDBParameters",
         "rds:CreateDBParameterGroup",
-        "rds:ModifyDBParameterGroup"
-      ],
-      "Resource": "*"
-    },
-    {
-      "Sid": "RDSBlueGreenDeployments",
-      "Effect": "Allow",
-      "Action": [
+        "rds:ModifyDBParameterGroup",
         "rds:CreateBlueGreenDeployment",
         "rds:DescribeBlueGreenDeployments",
         "rds:SwitchoverBlueGreenDeployment",
-        "rds:DeleteBlueGreenDeployment"
-      ],
-      "Resource": "*"
-    },
-    {
-      "Sid": "RDSProxyOperations",
-      "Effect": "Allow",
-      "Action": [
+        "rds:DeleteBlueGreenDeployment",
         "rds:DescribeDBProxies",
         "rds:DescribeDBProxyTargetGroups",
         "rds:DescribeDBProxyTargets",
         "rds:RegisterDBProxyTargets",
-        "rds:DeregisterDBProxyTargets"
-      ],
-      "Resource": "*"
-    },
-    {
-      "Sid": "RDSDiscovery",
-      "Effect": "Allow",
-      "Action": [
+        "rds:DeregisterDBProxyTargets",
         "rds:DescribeDBEngineVersions",
         "rds:DescribeOrderableDBInstanceOptions",
-        "rds:ListTagsForResource"
+        "rds:DescribeEvents",
+        "rds:ListTagsForResource",
+        "ec2:DescribeRegions"
       ],
-      "Resource": "*"
-    },
-    {
-      "Sid": "EC2Regions",
-      "Effect": "Allow",
-      "Action": ["ec2:DescribeRegions"],
       "Resource": "*"
     }
   ]
@@ -231,94 +140,67 @@ The following IAM permissions are required:
 
 ## HTTP API
 
-| Method   | Path                            | Description                            |
-| -------- | ------------------------------- | -------------------------------------- |
-| `GET`    | `/`                             | Web UI                                 |
-| `GET`    | `/api/config`                   | Public configuration                   |
-| `GET`    | `/api/operations`               | List all operations                    |
-| `POST`   | `/api/operations`               | Create new operation                   |
-| `GET`    | `/api/operations/:id`           | Get operation details                  |
-| `PATCH`  | `/api/operations/:id`           | Update operation (timeout, etc.)       |
-| `DELETE` | `/api/operations/:id`           | Delete operation (created state only)  |
-| `POST`   | `/api/operations/:id/start`     | Start operation                        |
-| `POST`   | `/api/operations/:id/pause`     | Pause running operation                |
-| `POST`   | `/api/operations/:id/resume`    | Resume paused operation                |
-| `POST`   | `/api/operations/:id/reset`     | Reset to specific step                 |
-| `GET`    | `/api/operations/:id/events`    | Get operation event log                |
-| `GET`    | `/api/regions`                  | List available AWS regions             |
-| `GET`    | `/api/regions/:region/clusters` | List clusters in region                |
-| `GET`    | `/api/cluster`                  | Get cluster info (x-cluster-id header) |
-| `GET`    | `/api/cluster/upgrade-targets`  | Get valid upgrade versions             |
-| `GET`    | `/api/cluster/instance-types`   | Get available instance types           |
-| `GET`    | `/api/cluster/proxies`          | Get RDS Proxies for cluster            |
-| `GET`    | `/api/cluster/blue-green`       | Get Blue-Green deployments             |
+Cluster routes take the cluster in an `x-cluster-id` header and the region in
+`x-region`.
 
-______________________________________________________________________
+| Method   | Path                                    | Description                                                     |
+| -------- | --------------------------------------- | --------------------------------------------------------------- |
+| `GET`    | `/api/config`                           | Public configuration.                                           |
+| `GET`    | `/api/operations`                       | List operations.                                                |
+| `POST`   | `/api/operations`                       | Create an operation.                                            |
+| `GET`    | `/api/operations/:id`                   | Get an operation.                                               |
+| `PATCH`  | `/api/operations/:id`                   | Set `wait_timeout` or `pause_before_steps`.                     |
+| `DELETE` | `/api/operations/:id`                   | Delete an operation that hasn't started.                        |
+| `POST`   | `/api/operations/:id/start`             | Start an operation.                                             |
+| `POST`   | `/api/operations/:id/pause`             | Pause a running operation.                                      |
+| `POST`   | `/api/operations/:id/resume`            | Resume with `continue`, `rollback`, `abort` or `mark_complete`. |
+| `POST`   | `/api/operations/:id/reset`             | Reset a paused operation to a step.                             |
+| `GET`    | `/api/operations/:id/events`            | Get an operation's event log.                                   |
+| `GET`    | `/api/regions`                          | List AWS regions.                                               |
+| `GET`    | `/api/regions/:region/clusters`         | List clusters in a region.                                      |
+| `GET`    | `/api/cluster`                          | Get a cluster and its instances.                                |
+| `GET`    | `/api/cluster/upgrade-targets`          | List valid engine upgrade versions.                             |
+| `GET`    | `/api/cluster/instance-types`           | List available instance classes.                                |
+| `GET`    | `/api/cluster/proxies`                  | List the cluster's RDS Proxies.                                 |
+| `GET`    | `/api/cluster/blue-green`               | List the cluster's Blue/Green deployments.                      |
+| `GET`    | `/api/cluster/blue-green-prerequisites` | Check the cluster is ready for a Blue/Green deployment.         |
+| `GET`    | `/api/cluster/events`                   | List recent RDS events for the cluster.                         |
 
-# Development
+Create an operation:
 
-## Architecture
-
-The application is a single Go binary that serves both the REST API and a React
-single-page application. The React UI is built as static assets and embedded
-into the Go binary at compile time using `go:embed`. This means:
-
-- No separate web server or CDN is required
-- The entire application (API + UI) runs as one process
-- Deployment is a single binary with no external dependencies
-
-## Project Structure
-
-```
-cmd/
-  server/                # http server entry point
-  demo/                  # demo mode with mock server
-  verify/                # integration test harness
-internal/
-  app/                   # application logic and http routing
-  app/ui/                # embedded react ui assets (built from ui/)
-  machine/               # state machine engine and step handlers
-  rds/                   # aws rds client wrapper
-  storage/               # persistent storage (file-based)
-  config/                # configuration loading
-  mock/                  # mock rds api server for testing
-  notifiers/             # slack notifications
-ui/                      # react frontend source code
-docs/                    # additional documentation
+```sh
+curl -X POST localhost:3000/api/operations -d '{
+  "type": "instance_type_change",
+  "cluster_id": "my-cluster",
+  "region": "us-east-1",
+  "params": {"target_instance_type": "db.r6g.xlarge"}
+}'
 ```
 
-## Building
+## Development
 
-```bash
-make build-server       # build server with ui
-make build-ui           # build ui only
+You need Go (the version in `go.mod`) and Node.js 22 for the UI. The built UI
+is committed in `internal/app/ui/dist` and embedded in the binary, so run
+`make build-ui` after changing `ui/`.
+
+```sh
+make build-server         # build the UI, then the server into var/dist/server
+make build-server-no-ui   # build the server with the committed UI
+make test                 # all Go tests with the race detector
+make test-verify          # scenarios in fixtures/scenarios.yaml against the mock RDS API
+make ui-dev               # Vite dev server against the demo on port 8080
+go vet ./... && gofmt -l . && (cd ui && npm run lint)   # checks CI runs
 ```
 
-## Demo Mode
+`make demo` (or `go run ./cmd/demo`) serves the app on port 8080 and a mock
+RDS API on port 9080, seeded with the `demo-single`, `demo-multi`,
+`demo-autoscaled` and `demo-upgrade` clusters. View or change the mock's
+state at <http://localhost:9080/mock/state>.
 
-Demo mode runs a mock RDS API server so you can explore the UI and test
-operations without affecting real AWS infrastructure.
-
-```bash
-make demo              # start demo mode
-make demo-logs         # view logs
-make demo-stop         # stop demo
-```
-
-Demo mode endpoints:
-
-- `http://localhost:8080` - Web UI and API
-- `http://localhost:9080` - Mock RDS API
-- `http://localhost:9080/mock/state` - View/modify mock state
-
-## Testing
-
-```bash
-make test              # run all tests
-make test-unit         # run unit tests only
-make test-verify       # run integration tests against mock server
-```
+Pull request titles follow
+[Conventional Commits](https://www.conventionalcommits.org/). Each merge to
+`main` is tagged and released.
 
 ## License
 
-MIT License - see [LICENSE](LICENSE) for details.
+Apache-2.0. See [LICENSE](LICENSE).

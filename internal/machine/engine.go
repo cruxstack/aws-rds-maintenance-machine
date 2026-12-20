@@ -11,11 +11,11 @@ import (
 	"time"
 
 	"github.com/cockroachdb/errors"
+	internalerrors "github.com/cruxstack/aws-rds-maintenance-machine/internal/errors"
+	"github.com/cruxstack/aws-rds-maintenance-machine/internal/rds"
+	"github.com/cruxstack/aws-rds-maintenance-machine/internal/storage"
+	"github.com/cruxstack/aws-rds-maintenance-machine/internal/types"
 	"github.com/google/uuid"
-	internalerrors "github.com/mpz/devops/tools/rds-maint-machine/internal/errors"
-	"github.com/mpz/devops/tools/rds-maint-machine/internal/rds"
-	"github.com/mpz/devops/tools/rds-maint-machine/internal/storage"
-	"github.com/mpz/devops/tools/rds-maint-machine/internal/types"
 )
 
 // Engine is the state machine engine that executes operations.

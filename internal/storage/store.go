@@ -4,7 +4,7 @@ package storage
 import (
 	"context"
 
-	"github.com/mpz/devops/tools/rds-maint-machine/internal/types"
+	"github.com/cruxstack/aws-rds-maintenance-machine/internal/types"
 )
 
 // Store is the interface for persisting operations and events.

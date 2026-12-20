@@ -14,12 +14,12 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/cruxstack/aws-rds-maintenance-machine/internal/app"
+	"github.com/cruxstack/aws-rds-maintenance-machine/internal/config"
+	"github.com/cruxstack/aws-rds-maintenance-machine/internal/constants"
+	"github.com/cruxstack/aws-rds-maintenance-machine/internal/httputil"
+	"github.com/cruxstack/aws-rds-maintenance-machine/internal/mock"
 	"github.com/joho/godotenv"
-	"github.com/mpz/devops/tools/rds-maint-machine/internal/app"
-	"github.com/mpz/devops/tools/rds-maint-machine/internal/config"
-	"github.com/mpz/devops/tools/rds-maint-machine/internal/constants"
-	"github.com/mpz/devops/tools/rds-maint-machine/internal/httputil"
-	"github.com/mpz/devops/tools/rds-maint-machine/internal/mock"
 )
 
 var (

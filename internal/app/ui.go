@@ -4,7 +4,7 @@ import (
 	"bytes"
 	"html/template"
 
-	"github.com/mpz/devops/tools/rds-maint-machine/internal/app/templates"
+	"github.com/cruxstack/aws-rds-maintenance-machine/internal/app/templates"
 )
 
 // DashboardData contains data passed to the dashboard template.
